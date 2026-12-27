@@ -1,33 +1,45 @@
-// Shared by the local build and the browser's read-only GitHub importer.
+// Shared by the build and the browser. The repository JSON is the source of truth.
 globalThis.MeridianParser = (() => {
-  const rows = text => (text || '').split(/\r?\n/).filter(line => /^\s*\|/.test(line))
-    .map(line => line.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim()))
-    .filter(cells => !cells.every(cell => /^[-: ]+$/.test(cell)));
-  const ids = text => {
-    const result = new Set();
-    for (const match of text.matchAll(/(\d+)(?:\s*[-–]\s*(\d+))?/g)) {
-      const first = Number(match[1]), last = Number(match[2] || first);
-      if (last >= first && last - first < 200) for (let n = first; n <= last; n++) result.add(n);
+  function document(input, name) {
+    let value;
+    try { value = typeof input === 'string' ? JSON.parse(input) : input; }
+    catch { throw Error('Invalid JSON in ' + name + '.json'); }
+    if (!value || typeof value !== 'object') throw Error('Missing ' + name + ' document');
+    return value;
+  }
+  function parseWorld(input) {
+    const eventDoc = document(input.events, 'events');
+    const placeDoc = document(input.places, 'places');
+    const peopleDoc = document(input.people, 'people');
+    if (!Array.isArray(eventDoc.sections) || !Array.isArray(placeDoc.sections) || !Array.isArray(peopleDoc.people))
+      throw Error('Unexpected world JSON structure.');
+    const events = eventDoc.sections.flatMap(s => s.rows || []).map(e => ({
+      id: e.id, year: e.year, title: e.event, follows: e.follows_from || [],
+      consequence: e.leads_to || '', era: eventDoc.sections.find(s => s.rows?.includes(e))?.heading || ''
+    }));
+    if (!events.length || events.some(e => !Number.isInteger(e.id) || !Number.isFinite(e.year) || typeof e.title !== 'string') ||
+        new Set(events.map(e => e.id)).size !== events.length) throw Error('Missing or duplicate event IDs.');
+    const context = {};
+    for (const section of eventDoc.sections) for (const note of section.notes || []) {
+      const m = note.match(/^([A-Z])\.\s*(.*)$/);
+      if (m) context[m[1]] = m[2];
     }
-    return [...result];
-  };
-  function parseWorld({ events: eventText, places: placeText, factions: factionText, people: personText = '' }) {
-    const events = rows(eventText).filter(c => c.length === 5 && /^\d+$/.test(c[0]) && /^\d+$/.test(c[1]))
-      .map(c => ({ id: Number(c[0]), year: Number(c[1]), title: c[2],
-        follows: (c[3].match(/[A-C]|\d+/g) || []).map(x => /^\d+$/.test(x) ? Number(x) : x), consequence: c[4] }));
-    if (!events.length || new Set(events.map(e => e.id)).size !== events.length) throw Error('Missing or duplicate event IDs');
-    const context = Object.fromEntries([...eventText.matchAll(/^- \*\*([A-C])\. (.*?)\*\*\s*(.*)$/gm)]
-      .map(m => [m[1], m[2] + ' ' + m[3]]));
-    const places = [];
-    for (const c of rows(placeText)) {
-      if (c.length === 4 && c[0] !== 'Place') places.push({ name: c[0], detail: c[2], dates: c[1], events: ids(c[3]) });
-      if (c.length === 6 && c[0] !== 'System') places.push({ name: c[1], detail: c[3], dates: c[4], system: c[0], stance: c[5], events: [] });
-    }
-    const factions = rows(factionText).filter(c => c.length === 6 && c[0] !== 'Faction')
-      .map(c => ({ name: c[0], base: c[1], controls: c[2], rule: c[3], stance: c[4], wants: c[5] }));
-    const people = rows(personText).filter(c => c.length === 4 && c[0] !== 'Name')
-      .map(c => ({ name: c[0], detail: c[1], faction: c[2], events: ids(c[3]) }));
-    return { events, places, factions, people, context, source: 'docs/world/events.md', draft: true };
+    const places = placeDoc.sections.flatMap(section => (section.rows || []).map(p => ({
+      name: p.place || p.world, system: p.system || '', group: section.heading,
+      detail: p.origin_story || '', dates: p.key_dates || (p.founded ? 'Founded ' + p.founded : ''),
+      land: p.land || '', stance: p.in_the_split_of_2247 || '',
+      events: p.events || [...(p.in_the_split_of_2247 || '').matchAll(/\((\d+)\)/g)].map(m => Number(m[1]))
+    })));
+    if (places.some(p => !p.name) || new Set(places.map(p => p.name)).size !== places.length)
+      throw Error('Missing or duplicate place names.');
+    const people = peopleDoc.people.map(p => ({
+      id: p.id, name: p.name, born: p.born, detail: p.role || '', place: p.place || '',
+      events: p.events || [], timeline: p.timeline || [], relations: p.relations || [], asleep: p.asleep || null
+    }));
+    if (people.some(p => !p.id || !p.name) || new Set(people.map(p => p.id)).size !== people.length)
+      throw Error('Missing or duplicate person IDs.');
+    return { events, places, people, factions: [], context, status: eventDoc.status || 'draft',
+      source: 'docs/world/*.json', notes: eventDoc.notes || [], draft: eventDoc.status !== 'published' };
   }
   return { parseWorld };
 })();

@@ -23,7 +23,7 @@
   const content = document.querySelector('#content');
   const search = document.querySelector('#search');
   const nav = document.querySelector('#nav');
-  const views = ['Timeline', 'Events', 'People', 'Places', 'Factions', 'Settings'];
+  const views = ['Timeline', 'Events', 'People', 'Places', 'Settings'];
   const keys = views.map(v => v.toLowerCase());
   const defaults = { theme: 'dark', compact: false, reverse: false };
   let settings = { ...defaults };
@@ -74,7 +74,7 @@
     const e = data.events.find(item => item.id === Number(id));
     content.append(button('← All events', () => route('events'), 'back'));
     if (!e) return empty('Event not found.');
-    heading(e.year + ' CE · Event ' + e.id, 'Draft chronology from events.md');
+    heading(e.year + ' CE · Event ' + e.id, e.era || 'World event');
     const c = card(); c.append(el('h2', e.title), el('p', 'Leads to · ' + e.consequence));
     if (e.follows.length) {
       c.append(el('strong', 'Follows from'));
@@ -98,11 +98,11 @@
     const people = data.people.filter(p => p.events.includes(e.id));
     if (people.length) {
       const box = card(); box.append(el('strong', 'Linked people'));
-      for (const p of people) box.append(button(p.name, () => route('people', p.name)));
+      for (const p of people) box.append(button(p.name, () => route('people', p.id)));
     }
   }
   function timeline() {
-    heading('Timeline', 'Explore the proposed chronology. Years are from events.md.');
+    heading('Timeline', 'Explore the chronology from events.json · ' + (data.status || 'draft'));
     if (!data.events.length) {
       if (githubMessage) content.append(el('p', githubMessage, 'muted'));
       content.append(button('Connect to GitHub', () => route('settings')));
@@ -121,7 +121,7 @@
       matches(e.year + ' ' + e.title + ' ' + e.consequence)).sort((a, b) => settings.reverse ? b.year - a.year : a.year - b.year);
     if (!list.length) empty('No matching events.');
     for (const e of list) eventCard(e);
-    content.append(el('p', 'The older timeline draft uses different dates. This view follows the numbered event chain.', 'muted'));
+    for (const note of data.notes || []) content.append(el('p', note, 'muted'));
   }
   function events() {
     heading('Events', 'Numbered events and their consequences.');
@@ -136,10 +136,16 @@
       if (!p) return empty('Place not found.');
       heading(p.name, p.system || 'Location');
       const c = card(); c.append(el('p', p.detail), el('p', p.dates, 'year'));
+      if (p.land) c.append(el('p', 'Landscape · ' + p.land));
       if (p.stance) c.append(el('p', p.stance));
       if (p.events.length) {
         c.append(el('strong', 'Linked events'));
         for (const n of p.events) c.append(eventLink(n));
+      }
+      const residents = data.people.filter(person => person.place === p.name);
+      if (residents.length) {
+        const box = card(); box.append(el('strong', 'Linked people'));
+        for (const person of residents) box.append(button(person.name, () => route('people', person.id)));
       }
       return;
     }
@@ -147,34 +153,50 @@
     const list = data.places.filter(p => matches(p.name + ' ' + (p.system || '') + ' ' + p.detail));
     if (!list.length) empty('No matching places.');
     for (const p of list) {
-      const c = card(); c.append(button(p.name, () => route('places', p.name)), el('p', p.detail, 'muted'));
-    }
-  }
-  function factions() {
-    heading('Factions', 'Proposed political groups and their interests.');
-    const list = data.factions.filter(f => matches(f.name + ' ' + f.base));
-    if (!list.length) empty('No matching factions.');
-    for (const f of list) {
-      const c = card();
-      c.append(el('h2', f.name), el('p', 'Base · ' + f.base, 'year'), el('p', f.controls),
-        el('p', 'Rule · ' + f.rule), el('p', 'Toward Earth · ' + f.stance), el('p', 'Wants · ' + f.wants));
+      const c = card(); c.append(button(p.name, () => route('places', p.name)),
+        el('p', [p.system, p.group].filter(Boolean).join(' · '), 'year'), el('p', p.detail, 'muted'));
     }
   }
   function people(id) {
     if (id !== undefined) {
-      const p = data.people.find(item => item.name === id);
+      const p = data.people.find(item => item.id === id || item.name === id);
       content.append(button('← All people', () => route('people'), 'back'));
       if (!p) return empty('Person not found.');
-      heading(p.name, p.faction); content.append(el('p', p.detail));
+      heading(p.name, p.detail);
+      if (p.born !== undefined) content.append(el('p', 'Born · ' + p.born, 'year'));
+      if (p.asleep) content.append(el('p', 'In stasis · ' + p.asleep.from + '–' + p.asleep.to, 'muted'));
+      const home = data.places.find(place => place.name === p.place);
+      if (home) content.append(button(p.place, () => route('places', home.name)));
+      else if (p.place) content.append(el('p', p.place, 'muted'));
+      if (p.timeline.length) {
+        const history = card(); history.append(el('h2', 'Personal timeline'));
+        for (const entry of [...p.timeline].sort((a, b) => a.year - b.year)) {
+          history.append(el('div', entry.year, 'year'), el('p', entry.entry));
+          if (entry.event !== undefined) history.append(eventLink(entry.event));
+        }
+      }
+      if (p.relations.length) {
+        const relations = card(); relations.append(el('strong', 'Relationships'));
+        for (const relation of p.relations) {
+          const other = data.people.find(person => person.id === relation.person);
+          if (other) { relations.append(el('p', relation.is), button(other.name, () => route('people', other.id))); }
+          else relations.append(el('p', relation.is + ' · ' + relation.person));
+        }
+      }
+      const incoming = data.people.filter(person => person.relations.some(r => r.person === p.id));
+      if (incoming.length) {
+        const relations = card(); relations.append(el('strong', 'Referenced by'));
+        for (const person of incoming) relations.append(button(person.name, () => route('people', person.id)));
+      }
       const c = card(); c.append(el('strong', 'Linked events'));
       for (const n of p.events) c.append(eventLink(n));
       return;
     }
     heading('People', 'Character directory');
-    const list = data.people.filter(p => matches(p.name + ' ' + p.faction));
+    const list = data.people.filter(p => matches(p.name + ' ' + p.detail + ' ' + p.place));
     if (!list.length) empty(data.people.length ? 'No matching people.' : 'No named-person records have been added to the world documents yet.');
     for (const p of list) {
-      const c = card(); c.append(button(p.name, () => route('people', p.name)), el('p', p.detail, 'muted'));
+      const c = card(); c.append(button(p.name, () => route('people', p.id)), el('p', p.detail, 'muted'));
     }
   }
   function setting(label, choices, value, change) {
@@ -249,7 +271,6 @@
     if (view === 'timeline') timeline();
     else if (view === 'events') id === undefined ? events() : renderEvent(id);
     else if (view === 'places') places(id);
-    else if (view === 'factions') factions();
     else if (view === 'people') people(id);
     else preferences();
   }

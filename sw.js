@@ -1,5 +1,5 @@
 const PREFIX = 'meridian-lore-' + encodeURIComponent(self.registration.scope) + '-';
-const CACHE = PREFIX + '0709fcf8dc8c';
+const CACHE = PREFIX + '61e92ce94bb9';
 const FILES = ['./', './index.html', './style.css', './app.js', './parser.js', './github.js', './data.js',
   './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', event => {
